@@ -47,6 +47,8 @@ def record(conn, code, form, actor):
 
 
 def release(conn, code, form, actor):
+    # current() takes the duct_isolations row lock first; a concurrent recall that
+    # commits first has already invalidated the findings and this release stops.
     bundle = current(conn, code)
     fitted = work(conn, code)
     held = trace(conn, form.hold_trace)
@@ -55,8 +57,11 @@ def release(conn, code, form, actor):
         raise DomainError(409, "A later hold measurement from this isolated bellow is required")
     if actor in {fitted["repaired_by"], held["recorded_by"]}:
         raise DomainError(409, "Reviewer must be independent from repair and pressure capture")
-    finding = result(conn, form.hold_trace)
-    if finding["leakage"] or finding["hold_ratio"] < minimum:
+    before_finding = result(conn, fitted["before_trace"])
+    if not before_finding["leakage"]:
+        raise DomainError(409, "The pre-repair finding no longer indicates a leak")
+    hold_finding = result(conn, form.hold_trace)
+    if hold_finding["leakage"] or hold_finding["hold_ratio"] < minimum:
         raise DomainError(409, "The measured post-repair pressure hold still fails")
     return conn.execute(
         "INSERT INTO organ_releases(isolation_code,hold_trace,release_receipt,reviewed_by) VALUES (%s,%s,%s,%s) RETURNING *",
